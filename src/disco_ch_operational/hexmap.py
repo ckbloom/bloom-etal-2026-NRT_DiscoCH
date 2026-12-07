@@ -3,7 +3,8 @@ hexmap.py
 
 Maps of discoloration aggregated to hexagons: columns = years (e.g. 2018,
 2026), rows = months (default June-September, each the last mosaic date
-of that month, labelled e.g. "June 30th"), over swisstopo's grey shaded
+of that month, labelled e.g. "June 30th"; day_of_month="mid" maps the date
+closest to the 15th instead), over swisstopo's grey shaded
 relief clipped to Switzerland, dark green (0 %) -> yellow (100 %), with a
 horizontal colour bar below -- the layout of the DiscoCH 2026 overview
 figure (years_as="rows" swaps rows and columns). Also exports each year's
@@ -137,17 +138,34 @@ def hex_discoloration(mosaic_dir, hexes, threshold=4000, pattern=MAP_GLOB, year=
     return out
 
 
-def month_end_fields(hexes, months):
-    """{month: date field of the latest date in that month} of a
-    hex_discoloration() layer; months without a date are left out."""
+def month_fields(hexes, months, day_of_month="last"):
+    """{month: date field} of a hex_discoloration() layer, one date per
+    month; months without a date are left out.
+
+    :param day_of_month: "last" = the month's latest date, "mid" = the date
+        closest to the 15th, or a day number (1-31) = the date closest to
+        it (ties go to the earlier date).
+    """
+    if day_of_month not in ("last", "mid") and not (isinstance(day_of_month, int)
+                                                      and 1 <= day_of_month <= 31):
+        raise ValueError(f"day_of_month must be 'last', 'mid' or 1-31, got {day_of_month!r}")
     dates = [datetime.strptime(c[1:], "%Y%m%d") for c in hexes.columns
              if len(c) == 9 and c[0] == "d" and c[1:].isdigit()]
+    target = 15 if day_of_month == "mid" else day_of_month
     out = {}
     for m in months:
-        in_month = [d for d in dates if d.month == m]
-        if in_month:
-            out[m] = date_field(max(in_month))
+        in_month = sorted(d for d in dates if d.month == m)
+        if not in_month:
+            continue
+        pick = (in_month[-1] if day_of_month == "last"
+                else min(in_month, key=lambda d: abs(d.day - target)))
+        out[m] = date_field(pick)
     return out
+
+
+def month_end_fields(hexes, months):
+    """{month: date field of the latest date in that month}; see month_fields()."""
+    return month_fields(hexes, months, "last")
 
 
 # ---------------------------------------------------------------------
@@ -212,14 +230,14 @@ def date_label(field):
 
 
 def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, months=(6, 7, 8, 9),
-                  cmap=None, vmax=1.0, years_as="columns", basemap=True, basemap_layer=RELIEF_LAYER,
+                  day_of_month="last", cmap=None, vmax=1.0, years_as="columns", basemap=True, basemap_layer=RELIEF_LAYER,
                   lakes_layer=LAKES_LAYER, relief_lighten=0.35, basemap_width=2400, panel_width=5.0,
                   font_scale=1.4, colorbar_label="Proportion of European beech\ndominant forest discolored",
                   regions=None, region_field="DERegionNa", region_color="0.2", region_linewidth=0.6,
                   title=None, output_dir=None, output_name=None, export_hexes=True, show=True,
                   **stats_kw):
     """Grid of hexagon maps: one column per dataset (year) and one row per
-    month (that month's last mosaic date), over a grey shaded relief
+    month (that month's last mosaic date, or see day_of_month), over a grey shaded relief
     clipped to the boundary, with a horizontal 0-100 % colour bar below --
     the layout of the DiscoCH 2026 overview figure.
 
@@ -233,6 +251,9 @@ def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, month
         relief) to (path or GeoDataFrame, e.g. the districts); None = the
         datasets' extent, relief not clipped.
     :param months: month numbers, one row each.
+    :param day_of_month: which date of each month is mapped: "last"
+        (default), "mid" (closest to the 15th) or a day number (closest to
+        it). The saved PNG name gets "_mid" / "_day<N>" unless "last".
     :param cmap: colormap of the proportion; None = HEX_COLORS (dark green
         -> yellow).
     :param vmax: top of the colour scale (proportion, default 1 = 100 %);
@@ -286,7 +307,7 @@ def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, month
                if output_dir and export_hexes else None)
         hexes[label] = hex_discoloration(threshold=thresholds[label], hexes=grid, output=out, **spec,
                                          **stats_kw)
-        fields[label] = month_end_fields(hexes[label], months)
+        fields[label] = month_fields(hexes[label], months, day_of_month)
         missing = [m for m in months if m not in fields[label]]
         if missing:
             print(f"  No {label} mosaic in month(s) {missing}")
@@ -384,13 +405,16 @@ def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, month
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)
             thr_tag = "-".join(dict.fromkeys(f"{t:g}" for t in thresholds.values()))
-            name = output_name or f"hex_discoloration_{'_vs_'.join(labels)}_t{thr_tag}"
+            day_tag = ("" if day_of_month == "last"
+                       else "_mid" if day_of_month == "mid" else f"_day{day_of_month}")
+            name = output_name or f"hex_discoloration_{'_vs_'.join(labels)}_t{thr_tag}{day_tag}"
             png = os.path.join(output_dir, name + ".png")
             fig.savefig(png, dpi=200, bbox_inches="tight", facecolor="white")
             print(f"Saved {png}")
             write_run_params(output_dir, "hexmap.plot_hex_maps",
                              dict(datasets=datasets, thresholds=thresholds, hex_area_km2=hex_area_km2,
-                                  boundary=boundary_path, months=months, vmax=vmax, years_as=years_as,
+                                  boundary=boundary_path, months=months, day_of_month=day_of_month,
+                                  vmax=vmax, years_as=years_as,
                                   regions=regions if isinstance(regions, (str, os.PathLike)) else None),
                              {lab: {m: f for m, f in fields[lab].items()} for lab in labels})
         if show:

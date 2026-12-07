@@ -1390,7 +1390,7 @@ def optimized_point_table(maps, labels, key, summary=None, min_confidence=(1, 2)
 
 
 def optimized_recall_table(maps, thresholds, polygons, raster_name, regions, region_col="ktnr",
-                           names=None, layer=None, outdir=None):
+                           names=None, layer=None, outdir=None, table_name="table2", min_pixels=None):
     """Pixel recall of the opportunistically mapped polygons per region
     (e.g. canton), each map at its own threshold, side by side: one row per
     region with "All" on top, then sorted by the first map's recall, best
@@ -1401,7 +1401,12 @@ def optimized_recall_table(maps, thresholds, polygons, raster_name, regions, reg
         optimized_point_table() (all dates, confidence >= 2).
     :param raster_name: the map of the mapping date, e.g. "2026-08-14".
     :param names: {label: column name}, e.g. {"NRT": "Near-Real-Time"}.
-    :param outdir: writes table2_recall_<raster_name>.csv (formatted).
+    :param layer: GeoPackage layer of the polygons (None = first), e.g.
+        "Planet_28092026" for the 28 September mapping.
+    :param outdir: writes <table_name>_recall_<raster_name>.csv (formatted).
+    :param table_name: file name prefix, e.g. "table3" for a second mapping date.
+    :param min_pixels: show only regions with more than this many mapped
+        pixels (None = all); the "All" row always counts every pixel.
     :return: (DataFrame of numbers, formatted table)
     """
     names = names or {}
@@ -1421,7 +1426,14 @@ def optimized_recall_table(maps, thresholds, polygons, raster_name, regions, reg
     res = pd.DataFrame({"Pixels mapped": n_pixels, **cols})
     res.index = res.index.map(lambda r: "All" if r == "all" else r)
     first = next(iter(cols))
-    res = pd.concat([res.loc[["All"]], res.drop(index="All").sort_values(first, ascending=False)])
+    rest = res.drop(index="All")
+    if min_pixels is not None:
+        small = rest["Pixels mapped"] <= min_pixels
+        if small.any():
+            print(f"{small.sum()} region(s) with <= {min_pixels} mapped pixels not shown: "
+                  + ", ".join(f"{r} ({int(n)})" for r, n in rest.loc[small, "Pixels mapped"].items()))
+        rest = rest[~small]
+    res = pd.concat([res.loc[["All"]], rest.sort_values(first, ascending=False)])
     res.index.name = region_name
     res = res.reset_index()
     table = res.copy()
@@ -1431,7 +1443,7 @@ def optimized_recall_table(maps, thresholds, polygons, raster_name, regions, reg
     if outdir is not None:
         o = Path(outdir)
         o.mkdir(parents=True, exist_ok=True)
-        stem = f"table2_recall_{Path(str(raster_name)).stem}"
+        stem = f"{table_name}_recall_{Path(str(raster_name)).stem}"
         table.to_csv(o / f"{stem}.csv", index=False, encoding="utf-8-sig")
         print(f"wrote {stem}.csv to {o}")
     return res, table

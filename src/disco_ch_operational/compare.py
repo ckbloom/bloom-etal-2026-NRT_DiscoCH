@@ -132,11 +132,11 @@ def national_region_figure(regions, ncols=3, figsize=None, top_ratio=1.4):
     return fig, ax_a, axes_b, ncols_used
 
 
-def style_season_axes(axes, guides=True, percent=False, bottom_only=None):
+def style_season_axes(axes, guides=True, percent=False, bottom_only=None, xlim=None):
     """Month/day x axis (major ticks at month starts, minor on the 15th,
-    rotated labels), y from 0, light grid. bottom_only: (axes, ncols) of a
+    both labelled, rotated), y from 0, light grid. bottom_only: (axes, ncols) of a
     panel grid whose x labels are shown only on the bottom panel of each
-    column."""
+    column. xlim: (start, end) dates of the x axis (year 2000), or None."""
     import matplotlib.dates as mdates
     import matplotlib.ticker as mtick
 
@@ -144,55 +144,73 @@ def style_season_axes(axes, guides=True, percent=False, bottom_only=None):
         ax.xaxis.set_major_locator(mdates.MonthLocator())
         ax.xaxis.set_minor_locator(mdates.MonthLocator(bymonthday=15))
         ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
+        ax.xaxis.set_minor_formatter(mdates.DateFormatter("%b %d"))   # the 15th labelled too
         if percent:
             ax.yaxis.set_major_formatter(mtick.PercentFormatter(1.0, decimals=0))
+        if xlim is not None:
+            ax.set_xlim(*xlim)
         ax.set_ylim(bottom=0)
         ax.grid(axis="y", linestyle="--", alpha=0.3)
         if guides:
             ax.grid(axis="x", which="major", color="0.8", linewidth=0.8)
             ax.grid(axis="x", which="minor", color="0.9", linewidth=0.6)
             ax.set_axisbelow(True)
-        ax.tick_params(axis="x", labelbottom=True)
-        for t in ax.get_xticklabels():
+        ax.tick_params(axis="x", which="both", labelbottom=True)
+        for t in ax.get_xticklabels(which="both"):
             t.set_rotation(45)
             t.set_ha("right")
     if bottom_only:
         grid, ncols = bottom_only
         for i, ax in enumerate(grid):
             if i + ncols < len(grid):
-                ax.tick_params(axis="x", labelbottom=False)
+                ax.tick_params(axis="x", which="both", labelbottom=False)
+
+
+def _marker_kw(markers, label):
+    """Plot keywords marking a dataset's data points: {} when `markers` has
+    no entry for it, else that marker at a size that sits on a 2 pt line."""
+    m = (markers or {}).get(label)
+    return {} if m is None else dict(marker=m, markersize=4.5)
 
 
 def _plot_summary(data, labels, regions, value, region_color, year_style, ylabel, heading, ncols,
                   guides, is_prop, figsize=A4_PORTRAIT, top_ratio=1.8, national_color=None,
-                  national_style=None):
+                  national_style=None, national_only=(), regions_like_national=False, xlim=None,
+                  markers=None):
     """layout="summary" of plot_year_comparison(): (A) "All" in black, or
     with national_color / national_style ({label: ...}) each dataset in its
     own colour and line style; (B) one panel per region in its colour, the
-    line style is the dataset. heading None = no figure title."""
+    line style is the dataset, or with regions_like_national each dataset
+    styled as in (A); datasets in national_only are drawn in (A) only.
+    markers ({label: marker}) marks each dataset's data points in both.
+    heading None = no figure title."""
     import matplotlib.pyplot as plt
     from matplotlib.lines import Line2D
 
+    mk = lambda lab: _marker_kw(markers, lab)
     a_color = {lab: (national_color or {}).get(lab, "black") for lab in labels}
     a_style = {lab: (national_style or {}).get(lab, year_style[lab]) for lab in labels}
+    b_labels = [lab for lab in labels if lab not in set(national_only)]
     zones = [r for r in regions if r != TOTAL]
     fig, ax_a, axes_b, ncols_used = national_region_figure(zones, ncols, figsize, top_ratio)
     for ax, r in [(ax_a, TOTAL)] + list(zip(axes_b, zones)):
-        for lab in labels:
+        for lab in (labels if r == TOTAL else b_labels):
             d = data[(data.dataset == lab) & (data.zone == r)].sort_values("season_date")
             if d.empty:
                 continue
-            color, ls = (a_color[lab], a_style[lab]) if r == TOTAL else (region_color[r], year_style[lab])
-            ax.plot(d.season_date, d[value], color=color, linestyle=ls, linewidth=2.2)
+            color, ls = ((a_color[lab], a_style[lab]) if r == TOTAL or regions_like_national
+                         else (region_color[r], year_style[lab]))
+            ax.plot(d.season_date, d[value], color=color, linestyle=ls, linewidth=2.2, **mk(lab))
     ax_a.set_ylabel(ylabel)
     for i, ax in enumerate(axes_b):
         if i % ncols_used == 0:
             ax.set_ylabel(ylabel)
-    style_season_axes([ax_a] + axes_b, guides, is_prop, (axes_b, ncols_used))
-    handle = lambda c, ls: Line2D([], [], color=c, linestyle=ls, linewidth=2.2)
-    ax_a.legend([handle(a_color[lab], a_style[lab]) for lab in labels], labels,
+    style_season_axes([ax_a] + axes_b, guides, is_prop, (axes_b, ncols_used), xlim)
+    handle = lambda c, ls, lab: Line2D([], [], color=c, linestyle=ls, linewidth=2.2, **mk(lab))
+    ax_a.legend([handle(a_color[lab], a_style[lab], lab) for lab in labels], labels,
                 loc="upper left", handlelength=3)
-    b_key = axes_b and any(a_style[lab] != year_style[lab] for lab in labels)
+    b_key = axes_b and not regions_like_national and (any(a_style[lab] != year_style[lab] for lab in b_labels)
+                        or len(b_labels) < len(labels))
     if heading:
         fig.suptitle(heading)
     xlabel = fig.supxlabel("Date (month/day)")
@@ -202,8 +220,8 @@ def _plot_summary(data, labels, regions, value, region_color, year_style, ylabel
         # under the date label (below the figure's edge; saved with bbox_inches="tight")
         fig.canvas.draw()
         bottom = xlabel.get_window_extent().transformed(fig.transFigure.inverted()).y0
-        fig.legend([handle("black", year_style[lab]) for lab in labels], labels,
-                   loc="upper center", bbox_to_anchor=(0.5, bottom), ncol=len(labels),
+        fig.legend([handle("black", year_style[lab], lab) for lab in b_labels], b_labels,
+                   loc="upper center", bbox_to_anchor=(0.5, bottom), ncol=len(b_labels),
                    handlelength=3, frameon=False)
     return fig
 
@@ -237,7 +255,8 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
                          title=None, output_dir=None, output_name=None, show=True, linestyles=None,
                          colors=None, region_names=None, region_colors=None, guides=True,
                          figsize=A4_PORTRAIT, top_ratio=1.8, national_colors=None,
-                         national_linestyles=None, **stats_kw):
+                         national_linestyles=None, national_only=(), regions_like_national=False,
+                         season=None, markers=None, **stats_kw):
     """Plots `value` of each dataset against month/day.
 
     :param datasets: {label: DataFrame or dict(mosaic_dir, pattern, year,
@@ -256,6 +275,9 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
         (default: "-", "--", "-.", ":" in order). In an overlay of several
         regions the colour is the region and the line style the dataset,
         with a separate legend for each.
+    :param markers: {label: matplotlib marker} marking that dataset's data
+        points on its line and in its legend entry, e.g. {"2026": "o"};
+        datasets not listed are plain lines.
     :param colors: {label: colour} per dataset, e.g. {"2018": "0.55"}
         (default: tab10). Used where the colour is the dataset (one region,
         panels) and in the dataset legend of a region overlay.
@@ -280,6 +302,15 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
         {label: colour / line style} for panel A (Switzerland), e.g. NRT grey
         and Retro black, both solid; default black in `linestyles`. When they
         differ from `linestyles`, the first region panel gets its own key.
+    :param national_only: layout="summary" only: labels drawn in panel A
+        only, e.g. a run at a second threshold.
+    :param regions_like_national: layout="summary" only: the region panels
+        draw each dataset in its panel A colour and line style (no region
+        colours, no separate key) instead of the region colour.
+    :param season: ("MM-DD", "MM-DD") clips the plot to that part of the
+        season, e.g. ("06-01", "09-15") for June to mid September (both
+        days included); None = every date. The returned table and the
+        saved csv keep every date.
     :param title: figure title; None = the default heading (with the
         threshold), "" = no title.
     :param value: "proportion" (shown as %), "discolored_ha" or a
@@ -311,6 +342,10 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
 
     data = stats[stats.zone.isin(regions)].copy()
     data["season_date"] = data["date"].map(lambda d: d.replace(year=2000))
+    xlim = None
+    if season is not None:
+        xlim = tuple(pd.Timestamp(f"2000-{md}") for md in season)
+        data = data[data.season_date.between(*xlim)]
     is_prop = value == "proportion"
     ylabel = {"proportion": "Beech forest discolored",
               "discolored_ha": "Discolored beech forest (ha)"}.get(value, value)
@@ -347,7 +382,8 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
         if layout == "summary":
             fig = _plot_summary(data, labels, regions, value, region_color, year_style, ylabel,
                                 heading + (f"\n({thr})" if thr else ""), ncols, guides, is_prop,
-                                figsize, top_ratio, national_colors, national_linestyles)
+                                figsize, top_ratio, national_colors, national_linestyles,
+                                national_only, regions_like_national, xlim, markers)
         elif layout == "panels" and len(regions) > 1:
             ncols = min(ncols, len(regions))
             nrows = -(-len(regions) // ncols)
@@ -371,12 +407,12 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
                         kw = dict(color=year_color[lab], linestyle=ls, label=lab)
                     else:
                         kw = dict(color=region_color[r], linestyle=ls, label=f"{r} ({lab})")
-                    ax.plot(d.season_date, d[value], linewidth=2, **kw)
+                    ax.plot(d.season_date, d[value], linewidth=2, **kw, **_marker_kw(markers, lab))
                 if layout == "panels" and len(regions) > 1:
                     ax.set_title(r)
 
             all_axes = list(dict.fromkeys(panels.values()))
-            style_season_axes(all_axes, guides, is_prop)
+            style_season_axes(all_axes, guides, is_prop, xlim=xlim)
 
             if len(all_axes) == 1:
                 ax = all_axes[0]
@@ -394,7 +430,8 @@ def plot_year_comparison(datasets, threshold=4000, zones=None, zone_field="bznam
                     # dataset legend just right of the region legend (curves are still low there)
                     fig.canvas.draw()
                     right = ax.transAxes.inverted().transform(reg.get_window_extent())[1, 0]
-                    ax.legend([Line2D([], [], color=year_color[lab], linewidth=2, linestyle=year_style[lab])
+                    ax.legend([Line2D([], [], color=year_color[lab], linewidth=2, linestyle=year_style[lab],
+                                      **_marker_kw(markers, lab))
                                for lab in labels],
                               labels, loc="upper left", bbox_to_anchor=(right + 0.01, 1),
                               fontsize=small, handlelength=3)

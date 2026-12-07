@@ -72,19 +72,24 @@ def scored_pixels(proba_tif, validation_gpkg, class_field="Discolored", layer=No
     """Raw raster values and 0/1 labels of every valid pixel inside a
     validation polygon -- everything needed to score any threshold.
 
+    :param validation_gpkg: path to the polygons, or a GeoDataFrame of them
+        (layer is then ignored).
     :return: (values, y_true) 1-D arrays; values on the raster's stored
         scale.
     """
     import geopandas as gpd
 
-    gdf = gpd.read_file(validation_gpkg, layer=layer)
+    if isinstance(validation_gpkg, gpd.GeoDataFrame):
+        gdf, src_name = validation_gpkg, "the GeoDataFrame"
+    else:
+        gdf = gpd.read_file(validation_gpkg, layer=layer)
+        src_name = os.path.basename(validation_gpkg) + (f" [{layer}]" if layer else "")
     unlabelled = gdf[class_field].isna()
     if unlabelled.any():
         print(f"Skipping {unlabelled.sum()} of {len(gdf)} polygons with no {class_field!r} value.")
         gdf = gdf[~unlabelled]
         if gdf.empty:
-            raise ValueError(f"No polygon in {os.path.basename(validation_gpkg)}"
-                             f"{f' [{layer}]' if layer else ''} has a {class_field!r} value.")
+            raise ValueError(f"No polygon in {src_name} has a {class_field!r} value.")
     labels = gdf[class_field].astype(int).to_numpy()
     if not set(np.unique(labels)) <= {0, 1}:
         raise ValueError(f"class_field {class_field!r} must be 0/1, found {sorted(set(labels))}")

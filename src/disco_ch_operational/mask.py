@@ -243,11 +243,14 @@ if __name__ == "__main__":
     from src.disco_ch_operational.config import load_config
 
     cfg = load_config()
-    one_off_dir = os.path.join(cfg["output_dir"], "JAG_Disco_2018_Unclipped")
+    # 2018 revised JAG run (2026-11-26, annual_peakmask): unclipped mosaics
+    # masked to Mogli forest type > 75 % and vegetation height > 3 m.
     mask_and_scale_dir(
-        input_dir=os.path.join(one_off_dir, "mosaic"),
-        mask_path=cfg.require("mask_path"),
-        # template_path=cfg.require("forest_template"),
+        input_dir=r"B:\bloomc\JAG_Manuscript_2026_03_10\JAG_DiscoCH\output\disco_predictions"
+                  r"\2026_11_26\annual_peakmask\unclipped_mosaics",
+        mask_path=r"B:\bloomc\DiscoCH_2026_08_03\Maps\DiscoCH_2026_Biogeosciences\Masking"
+                  r"\final_mask\Mogli_Forest_Type_gt75_VegHeight_gt3m_lv95.tif",
+        pattern="Proba_mosaic_2018-*.tif",
         overwrite=False,
-        output_dir=os.path.join(one_off_dir, "masked"),
+        output_dir=os.path.join(cfg["output_dir"], "JAG_Disco_2018_Revised"),
     )
