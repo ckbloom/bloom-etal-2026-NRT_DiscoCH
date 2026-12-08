@@ -115,16 +115,19 @@ def date_field(d):
 
 
 def hex_discoloration(mosaic_dir, hexes, threshold=4000, pattern=MAP_GLOB, year=None,
-                      nodata=None, output=None, **stats_kw):
-    """hexes with one proportion column (0-1, NaN = no valid pixel) per
-    mosaic date, named date_field(date); hexagons without data on any date
-    are dropped. Saved to `output` (.gpkg, .shp, ...) if given.
+                      nodata=None, output=None, min_pixels=1, **stats_kw):
+    """hexes with one proportion column (0-1, NaN = fewer than min_pixels
+    valid pixels) per mosaic date, named date_field(date); hexagons without
+    data on any date are dropped. Saved to `output` (.gpkg, .shp, ...) if given.
 
+    :param min_pixels: a hexagon's proportion on a date is NaN when it has
+        fewer valid pixels than this (1 = any valid pixel counts).
     :param stats_kw: chunk_size, max_workers for discoloration_stats().
     """
     stats = discoloration_stats(mosaic_dir, threshold, zones=hexes, zone_field="hex_id",
                                 pattern=pattern, year=year, nodata=nodata, **stats_kw)
-    stats = stats[stats.zone != TOTAL]
+    stats = stats[stats.zone != TOTAL].copy()
+    stats.loc[stats.valid_pixels < min_pixels, "proportion"] = np.nan
     wide = stats.pivot(index="zone", columns="date", values="proportion")
     wide.index = wide.index.astype(int)
     wide.columns = [date_field(d) for d in wide.columns]
@@ -229,7 +232,7 @@ def date_label(field):
     return f"{d:%B} {_ordinal(d.day)}"
 
 
-def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, months=(6, 7, 8, 9),
+def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, min_pixels=100, boundary=None, months=(6, 7, 8, 9),
                   day_of_month="last", cmap=None, vmax=1.0, years_as="columns", basemap=True, basemap_layer=RELIEF_LAYER,
                   lakes_layer=LAKES_LAYER, relief_lighten=0.35, basemap_width=2400, panel_width=5.0,
                   font_scale=1.4, colorbar_label="Proportion of European beech\ndominant forest discolored",
@@ -247,6 +250,10 @@ def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, month
         dataset dict's own "threshold" key overrides it, e.g.
         {"2018": dict(..., threshold=4000), "2026": dict(..., threshold=2000)}.
     :param hex_area_km2: hexagon size.
+    :param min_pixels: hexagons with fewer valid pixels than this on a date
+        are left blank on that date (and NaN in the exported layer), so
+        border slivers and hexagons with little forest don't show 0 / 100 %
+        from a handful of pixels. 1 = any valid pixel counts.
     :param boundary: polygons to build the grid over and clip it (and the
         relief) to (path or GeoDataFrame, e.g. the districts); None = the
         datasets' extent, relief not clipped.
@@ -305,8 +312,8 @@ def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, month
         print(f"\n{label} (threshold >= {thresholds[label]:g}):")
         out = (os.path.join(output_dir, f"hex_{label}_t{thresholds[label]:g}.gpkg")
                if output_dir and export_hexes else None)
-        hexes[label] = hex_discoloration(threshold=thresholds[label], hexes=grid, output=out, **spec,
-                                         **stats_kw)
+        hexes[label] = hex_discoloration(threshold=thresholds[label], hexes=grid, output=out,
+                                         min_pixels=min_pixels, **spec, **stats_kw)
         fields[label] = month_fields(hexes[label], months, day_of_month)
         missing = [m for m in months if m not in fields[label]]
         if missing:
@@ -413,7 +420,7 @@ def plot_hex_maps(datasets, threshold=4000, hex_area_km2=3, boundary=None, month
             print(f"Saved {png}")
             write_run_params(output_dir, "hexmap.plot_hex_maps",
                              dict(datasets=datasets, thresholds=thresholds, hex_area_km2=hex_area_km2,
-                                  boundary=boundary_path, months=months, day_of_month=day_of_month,
+                                  min_pixels=min_pixels, boundary=boundary_path, months=months, day_of_month=day_of_month,
                                   vmax=vmax, years_as=years_as,
                                   regions=regions if isinstance(regions, (str, os.PathLike)) else None),
                              {lab: {m: f for m, f in fields[lab].items()} for lab in labels})

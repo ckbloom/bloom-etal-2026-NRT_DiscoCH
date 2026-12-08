@@ -989,10 +989,12 @@ def qaqc_report(labels, key, summary=None, layer=None, threshold=0.5, label_col=
 # ---------------------------------------------------------------------------
 # Recall from mapped discoloured polygons (no sample design)
 # ---------------------------------------------------------------------------
-# canton abbreviations by BFS canton number (ktnr)
-CANTONS = {1: "ZH", 2: "BE", 3: "LU", 4: "UR", 5: "SZ", 6: "OW", 7: "NW", 8: "GL", 9: "ZG", 10: "FR",
-           11: "SO", 12: "BS", 13: "BL", 14: "SH", 15: "AR", 16: "AI", 17: "SG", 18: "GR", 19: "AG",
-           20: "TG", 21: "TI", 22: "VD", 23: "VS", 24: "NE", 25: "GE", 26: "JU"}
+# canton names by BFS canton number (ktnr)
+CANTONS = {1: "Zurich", 2: "Bern", 3: "Lucerne", 4: "Uri", 5: "Schwyz", 6: "Obwalden", 7: "Nidwalden",
+           8: "Glarus", 9: "Zug", 10: "Fribourg", 11: "Solothurn", 12: "Basel-Stadt",
+           13: "Basel-Landschaft", 14: "Schaffhausen", 15: "Appenzell Ausserrhoden",
+           16: "Appenzell Innerrhoden", 17: "St. Gallen", 18: "Graubünden", 19: "Aargau", 20: "Thurgau",
+           21: "Ticino", 22: "Vaud", 23: "Valais", 24: "Neuchâtel", 25: "Geneva", 26: "Jura"}
 
 
 def _recall_rows(ok, thresholds):
@@ -1031,7 +1033,7 @@ def polygon_recall(polygons, raster, thresholds=(0.3, 0.5), layer=None, label_co
         each polygon goes to the region containing its representative point.
     :param region_col: column of `regions` to group by (several areas with
         the same value, e.g. the districts of a canton, are one region; ktnr
-        is shown with its canton abbreviation).
+        is shown with its canton name).
     :param assume_crs: CRS of polygons without one (the Planet mapping is LV95).
     :param dataset: label of the map in the file names and the dataset column
         (default: the two folders above the raster's, e.g.
@@ -1074,7 +1076,7 @@ def polygon_recall(polygons, raster, thresholds=(0.3, 0.5), layer=None, label_co
         hit = gpd.sjoin(pts, reg, how="left", predicate="within")
         region = hit[~hit.index.duplicated()][region_col].reindex(gdf.index)
         if region_col == "ktnr":
-            region = region.map(lambda k: f"{int(k):02d} {CANTONS.get(int(k), '')}".strip() if pd.notna(k) else k)
+            region = region.map(lambda k: CANTONS.get(int(k), f"{int(k):02d}") if pd.notna(k) else k)
         region = region.fillna("outside").astype(str)
 
     rows = []
@@ -1204,7 +1206,7 @@ def point_validation_table(maps, labels, key, summary=None, threshold=0.4, min_c
 
     def fmt(r):
         if "area" in r["metric"]:
-            return f"{r['weighted']:,.0f}" + (f" ± {1.96 * r['weighted_se']:,.0f}" if pd.notna(r["weighted_se"]) else "")
+            return f"{r['weighted']:.0f}" + (f" ± {1.96 * r['weighted_se']:.0f}" if pd.notna(r["weighted_se"]) else "")
         return f"{r['weighted']:.3f}" + (f" ± {1.96 * r['weighted_se']:.3f}" if pd.notna(r["weighted_se"]) else "")
 
     wide = (long.assign(value=long.apply(fmt, axis=1))
@@ -1325,7 +1327,7 @@ def weighted_scores(g, s, threshold):
 
 
 def optimized_point_table(maps, labels, key, summary=None, min_confidence=(1, 2), layer="all",
-                          thresholds=DEFAULT_THRESHOLDS, outdir=None):
+                          thresholds=DEFAULT_THRESHOLDS, names=None, outdir=None):
     """Point validation of several maps, each scored at the threshold that
     maximizes its area-weighted F1, separately per map, minimum label
     confidence and date (all dates combined as "All", then each date).
@@ -1334,6 +1336,8 @@ def optimized_point_table(maps, labels, key, summary=None, min_confidence=(1, 2)
     :param labels, key, summary, layer: as point_validation_table().
     :param thresholds: candidate thresholds (default 0.05, 0.10, ... 0.95);
         ties go to the lowest.
+    :param names: {label: name in the Map column of the formatted tables},
+        e.g. {"NRT": "Near-real-time"}; the long DataFrame keeps the labels.
     :param outdir: writes table1_point_validation.csv (the formatted table)
         and table_S1_point_validation_all_thresholds.csv (the same for every
         candidate threshold, the optimized one marked).
@@ -1364,17 +1368,19 @@ def optimized_point_table(maps, labels, key, summary=None, min_confidence=(1, 2)
                             key=lambda c: c.map({str(m): i for i, m in enumerate(maps)}) if c.name == "map" else c)
     long = long.drop(columns="_d").reset_index(drop=True)
 
+    names = names or {}
+
     def formatted(d, threshold_col):
         fmt = lambda r, c: f"{r[c]:.2f} ± {1.96 * r[c + '_se']:.2f}" if pd.notna(r[c + "_se"]) else f"{r[c]:.2f}"
         return pd.DataFrame({
-            "Map": d["map"],
+            "Map": d["map"].map(lambda m: names.get(m, m)),
             "Confidence": d["min_confidence"].map(lambda c: CONFIDENCE_NAMES.get(c, f"≥ {c}")),
             "Date": d["date"],
             threshold_col: d["threshold"].map(lambda t: f"{t:.2f}"),
             **{c: d.apply(fmt, axis=1, c=c) for c in ("TP", "FP", "FN", "TN")},
             **{c.capitalize() if c != "f1" else "F1": d.apply(fmt, axis=1, c=c)
                for c in ("precision", "recall", "f1")},
-            "n": d["n"],
+            "Number of Pixels": d["n"],
         }).reset_index(drop=True)
 
     table = formatted(long[long["optimized"]], "Optimized threshold")
@@ -1400,7 +1406,7 @@ def optimized_recall_table(maps, thresholds, polygons, raster_name, regions, reg
     :param thresholds: {label: threshold} per map, e.g. from
         optimized_point_table() (all dates, confidence >= 2).
     :param raster_name: the map of the mapping date, e.g. "2026-08-14".
-    :param names: {label: column name}, e.g. {"NRT": "Near-Real-Time"}.
+    :param names: {label: column name}, e.g. {"NRT": "Near-real-time"}.
     :param layer: GeoPackage layer of the polygons (None = first), e.g.
         "Planet_28092026" for the 28 September mapping.
     :param outdir: writes <table_name>_recall_<raster_name>.csv (formatted).
@@ -1423,21 +1429,21 @@ def optimized_recall_table(maps, thresholds, polygons, raster_name, regions, reg
         elif not n_pixels.equals(rec["n_pixels"]):
             print(f"  note: {name} has a different number of valid pixels; the first map's counts are shown")
     region_name = {"ktnr": "Canton"}.get(region_col, region_col)
-    res = pd.DataFrame({"Pixels mapped": n_pixels, **cols})
+    res = pd.DataFrame({"Number of Pixels": n_pixels, **cols})
     res.index = res.index.map(lambda r: "All" if r == "all" else r)
     first = next(iter(cols))
     rest = res.drop(index="All")
     if min_pixels is not None:
-        small = rest["Pixels mapped"] <= min_pixels
+        small = rest["Number of Pixels"] <= min_pixels
         if small.any():
             print(f"{small.sum()} region(s) with <= {min_pixels} mapped pixels not shown: "
-                  + ", ".join(f"{r} ({int(n)})" for r, n in rest.loc[small, "Pixels mapped"].items()))
+                  + ", ".join(f"{r} ({int(n)})" for r, n in rest.loc[small, "Number of Pixels"].items()))
         rest = rest[~small]
     res = pd.concat([res.loc[["All"]], rest.sort_values(first, ascending=False)])
     res.index.name = region_name
     res = res.reset_index()
     table = res.copy()
-    table["Pixels mapped"] = table["Pixels mapped"].map(lambda v: f"{int(v):,}")
+    table["Number of Pixels"] = table["Number of Pixels"].map(lambda v: f"{int(v)}")
     for c in cols:
         table[c] = table[c].map(lambda v: f"{v:.2f}" if pd.notna(v) else "")
     if outdir is not None:
